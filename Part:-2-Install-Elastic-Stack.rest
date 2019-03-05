@@ -9,6 +9,11 @@ The DEB package is suitable for Debian, Ubuntu and other Debian-based systems.
 
 .. note:: Many of the commands described below need to be executed with root user privileges.
 
+Wazuh Elastic Stack (Minimum Server Requirements)
+==================================================
+1. Ubuntu 18.04.1 LTS
+2. 2CPU | 8GB RAM | 80+GB HDD
+
 Preparation
 -----------
 
@@ -20,23 +25,6 @@ Preparation
 
     # apt-get update
     # apt-get install openjdk-8-jre
-
-  b) For Debian < 8/Jessie:
-
-  .. code-block:: console
-
-    # echo "deb http://ppa.launchpad.net/webupd8team/java/ubuntu xenial main" | tee /etc/apt/sources.list.d/webupd8team-java.list
-    # apt-key adv --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys EEA14886
-    # apt-get update
-    # apt-get install oracle-java8-installer
-
-  c) For Ubuntu < 16.04/Xenial:
-
-  .. code-block:: console
-
-    # add-apt-repository ppa:webupd8team/java
-    # apt-get update
-    # apt-get install oracle-java8-installer
 
 2. Install the Elastic repository and its GPG key:
 
@@ -56,7 +44,7 @@ Elasticsearch is a highly scalable full-text search and analytics engine. For mo
 
   .. code-block:: console
 
-    # apt-get install elasticsearch=6.5.4
+    # apt-get install elasticsearch=6.5.1
 
 2. Enable and start the Elasticsearch service:
 
@@ -67,13 +55,6 @@ Elasticsearch is a highly scalable full-text search and analytics engine. For mo
     # systemctl daemon-reload
     # systemctl enable elasticsearch.service
     # systemctl start elasticsearch.service
-
-  b) For SysV Init:
-
-  .. code-block:: console
-
-    # update-rc.d elasticsearch defaults 95 10
-    # service elasticsearch start
 
   It's important to wait until the Elasticsearch server finishes starting. Check the current status with the following command, which should give you a response like the shown below:
 
@@ -86,7 +67,7 @@ Elasticsearch is a highly scalable full-text search and analytics engine. For mo
       "cluster_name" : "elasticsearch",
       "cluster_uuid" : "M-W_RznZRA-CXykh_oJsCQ",
       "version" : {
-        "number" : "6.5.4",
+        "number" : "6.5.1",
         "build_flavor" : "default",
         "build_type" : "deb",
         "build_hash" : "053779d",
@@ -131,7 +112,7 @@ Logstash is the tool that collects, parses, and forwards data to Elasticsearch f
 
     .. code-block:: console
 
-      # curl -so /etc/logstash/conf.d/01-wazuh.conf https://raw.githubusercontent.com/wazuh/wazuh/3.7/extensions/logstash/01-wazuh-local.conf
+      # curl -so /etc/logstash/conf.d/01-wazuh.conf https://raw.githubusercontent.com/wazuh/wazuh/3.7/extensions/logstash/01-wazuh-remote.conf
 
     Because the Logstash user needs to read the alerts.json file, please add it to OSSEC group by running:
 
@@ -166,7 +147,134 @@ Logstash is the tool that collects, parses, and forwards data to Elasticsearch f
 .. note::
 
     If you are running Wazuh server and the Elastic Stack server on separate systems (**distributed architecture**), it is important to configure encryption between Filebeat and Logstash. To do so, please see :ref:`elastic_ssl`.
+Setting up SSL for Filebeat and Logstash
+========================================
 
+If you are running Wazuh server and Elastic Stack on separate systems and servers (**distributed architecture**), it is important to configure SSL encryption between Filebeat and Logstash. (This does not apply to **single-server architectures**.)
+
+.. note:: Many of the commands described below need to be executed with root user privileges.
+
+Generating a self-signed SSL certificate
+----------------------------------------
+
+1. Generate an SSL certificate and key as follows:
+
+	On the **machine with Logstash server** installed, create a copy of the OpenSSL sample configuration file. The file location may vary depending on your operating system:
+
+	a. On Debian or Ubuntu:
+
+		.. code-block:: console
+
+			# cp /etc/ssl/openssl.cnf custom_openssl.cnf
+
+	b. On CentOS or Red Hat:
+
+		.. code-block:: console
+
+			# cp /etc/pki/tls/openssl.cnf custom_openssl.cnf
+
+  .. note:: Typically you will run the Logstash server in your Elastic Stack server or, if you have set up a distributed Elasticsearch cluster, in one of its nodes.
+
+2. Edit the custom configuration file, ``custom_openssl.cnf``:
+
+	Find the section ``[ v3_ca ]`` and add a line like the one below that includes your Elastic server's IP address:
+
+		.. code-block:: ini
+
+			[ v3_ca ]
+			subjectAltName = IP: YOUR_SERVER_IP
+
+	For example:
+
+		.. code-block:: ini
+
+			[ v3_ca ]
+			subjectAltName = IP: 192.168.1.2
+
+3. Generate the SSL certificate and key:
+
+	.. code-block:: console
+
+		# openssl req -x509 -batch -nodes -days 365 -newkey rsa:2048 -keyout /etc/logstash/logstash.key -out /etc/logstash/logstash.crt -config custom_openssl.cnf
+
+4. You may remove the custom configuration file:
+
+	.. code-block:: console
+
+		# rm custom_openssl.cnf
+
+Configure Logstash server
+-------------------------
+
+The newly generated SSL certificate and key will be found at ``/etc/logstash/logstash.crt`` and ``/etc/logstash/logstash.key``, respectively. Next, configure Logstash to use this new key for communication with Filebeat.
+
+1. Edit the file ``/etc/logstash/conf.d/01-wazuh.conf`` and uncomment the lines related to SSL under ``input/beats``. The active input section should now look like this:
+
+	.. code-block:: bash
+
+		input {
+		    beats {
+		        port => 5000
+		        codec => "json_lines"
+		        ssl => true
+		        ssl_certificate => "/etc/logstash/logstash.crt"
+		        ssl_key => "/etc/logstash/logstash.key"
+		    }
+		}
+
+2. Restart Logstash. The command depends on the OS init system:
+
+	a. For Systemd:
+
+		.. code-block:: console
+
+			# systemctl restart logstash.service
+
+	b. For legacy SysV Init:
+
+		.. code-block:: console
+
+			# service logstash restart
+
+Configure Filebeat
+------------------
+
+Configure Filebeat to verify the Logstash server's certificate.
+
+1. On the **machine with Filebeat installed** (the Wazuh server), fetch the Logstash server's SSL certificate file at ``/etc/logstash/logstash.crt`` and copy it into ``/etc/filebeat/logstash.crt``.
+
+	Here is an example that can be used to copy the SSL certificate from the Logstash server to the Wazuh server where Filebeat is installed:
+
+	.. code-block:: console
+
+		# scp root@LOGSTASH_SERVER_IP:/etc/logstash/logstash.crt /etc/filebeat
+
+2. Edit the file ``/etc/filebeat/filebeat.yml`` and uncomment the lines related to SSL inside of ``logstash``. The file should look like this:
+
+	.. code-block:: yaml
+
+	    output:
+	     logstash:
+	       hosts: ["192.168.1.2:5000"]
+	       ssl:
+	         certificate_authorities: ["/etc/filebeat/logstash.crt"]
+
+3. Restart Filebeat. The command depends on the OS init system:
+
+	a. For Systemd:
+
+		.. code-block:: console
+
+			# systemctl restart filebeat.service
+
+	b. For legacy SysV Init:
+
+		.. code-block:: console
+
+			# service filebeat restart
+
+.. note::
+	More detailed information is available in the `Securing communication with Logstash <https://www.elastic.co/guide/en/beats/filebeat/current/configuring-ssl-logstash.html>`_ guide from Elastic.
 .. _install_kibana_app_deb:
 
 Kibana
@@ -184,7 +292,7 @@ Kibana is a flexible and intuitive web interface for mining and visualizing the 
 
   .. code-block:: console
 
-    # sudo -u kibana NODE_OPTIONS="--max-old-space-size=3072" /usr/share/kibana/bin/kibana-plugin install https://packages.wazuh.com/wazuhapp/wazuhapp-3.7.2_6.5.4.zip
+    # sudo -u kibana NODE_OPTIONS="--max-old-space-size=3072" /usr/share/kibana/bin/kibana-plugin install https://packages.wazuh.com/wazuhapp/wazuhapp-3.7.0_6.5.1.zip
 
   .. warning::
 
@@ -213,13 +321,6 @@ Kibana is a flexible and intuitive web interface for mining and visualizing the 
     # systemctl daemon-reload
     # systemctl enable kibana.service
     # systemctl start kibana.service
-
-  b) For SysV Init:
-
-  .. code-block:: console
-
-    # update-rc.d kibana defaults 95 10
-    # service kibana start
 
 5. (Optional) Disable the Elasticsearch updates:
 
