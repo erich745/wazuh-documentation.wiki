@@ -9,8 +9,8 @@ For Debian/Ubuntu platforms, installing the Wazuh server components entails the 
 
 .. note:: Many of the commands described below need to be executed with root user privileges.
 
-Wazuh Manager Server Requirements
-======================================
+Wazuh Manager (Minimum Server Requirements)
+============================================
 1. Ubuntu 18.04.1 LTS
 2. 2CPU | 4GB RAM | 20+GB HDD
 
