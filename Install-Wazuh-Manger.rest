@@ -250,10 +250,13 @@ The DEB package is suitable for Debian, Ubuntu, and other Debian-based systems.
 Next steps
 ----------
 
-Once you have installed the manager, API and Filebeat (only needed for distributed architectures), you are ready to install ref:: https://github.com/erich745/wazuh-documentation/wiki/Install-Wazuh-Manger.
+Once you have installed the manager, API and Filebeat (only needed for distributed architectures), you are ready to install :ref:`Elastic Stack <Install Wazuh Manger>`.
 
 Managing Agents
 -------------------
+.. note::
+          After Elastic Stack installation manage agents on Wazuh Manager Server. eg.) ID: 001, Name: Win10, IP: any
+          
   .. code-block:: console
 
     # /var/ossec/bin/manage_agents
