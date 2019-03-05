@@ -339,9 +339,100 @@ Kibana is a flexible and intuitive web interface for mining and visualizing the 
     # echo "kibana hold" | sudo dpkg --set-selections
     # echo "logstash hold" | sudo dpkg --set-selections
 
+NGINX SSL proxy for Kibana (Debian-based distributions)
+-------------------------------------------------------
+
+1. Install NGINX:
+
+  .. code-block:: console
+
+    # apt-get install nginx
+
+2. Install your SSL certificate and private key:
+
+  a. If you have a valid **signed certificate**, copy your key file ``<ssl_key>`` and your certificate file ``<ssl_pem>`` to their proper locations:
+
+    .. code-block:: console
+
+      # mkdir -p /etc/ssl/certs /etc/ssl/private
+      # cp <ssl_pem> /etc/ssl/certs/kibana-access.pem
+      # cp <ssl_key> /etc/ssl/private/kibana-access.key
+
+  b. If you do not have a valid **signed certificate**, create a **self-signed certificate** as follows:
+
+    .. code-block:: console
+
+      # mkdir -p /etc/ssl/certs /etc/ssl/private
+      # openssl req -x509 -batch -nodes -days 365 -newkey rsa:2048 -keyout /etc/ssl/private/kibana-access.key -out /etc/ssl/certs/kibana-access.pem
+        Generating a 2048 bit RSA private key
+        .............+++
+        ..+++
+        writing new private key to '/etc/ssl/private/kibana-access.key'
+        -----
+
+3. Configure NGINX as an HTTPS reverse proxy to Kibana:
+
+  .. code-block:: console
+
+    # cat > /etc/nginx/sites-available/default <<\EOF
+    server {
+        listen 80;
+        listen [::]:80;
+        return 301 https://$host$request_uri;
+    }
+
+    server {
+        listen 443 default_server;
+        listen            [::]:443;
+        ssl on;
+        ssl_certificate /etc/ssl/certs/kibana-access.pem;
+        ssl_certificate_key /etc/ssl/private/kibana-access.key;
+        access_log            /var/log/nginx/nginx.access.log;
+        error_log            /var/log/nginx/nginx.error.log;
+        location / {
+            auth_basic "Restricted";
+            auth_basic_user_file /etc/nginx/conf.d/kibana.htpasswd;
+            proxy_pass http://kibana-server-ip:5601/;
+        }
+    }
+    EOF
+
+  .. note::
+
+    We configure Nginx in order to encapsulate the IP address of the Kibana server. This configuration allows Kibana requests to be redirected to HTTPS. When using this configuration, it is recommended that the file ``/etc/kibana/kibana.yml`` be edited to set the field ``server.host`` to ``localhost``. The Kibana service must be restarted to apply this change.
+
+Enable authentication by htpasswd
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+1. Install the package ``apache2-utils``:
+
+  .. code-block:: console
+
+    # apt-get install apache2-utils
+
+2. Generate the ``.htpasswd`` file replacing ``<user>`` below with your chosen username:
+
+  .. code-block:: console
+
+    # htpasswd -c /etc/nginx/conf.d/kibana.htpasswd <user>
+
+3. Restart NGINX:
+
+  a. For Systemd:
+
+    .. code-block:: console
+
+      # systemctl restart nginx
+
+  b. For SysV Init:
+
+    .. code-block:: console
+
+      # service nginx restart
+
+Now, access the Kibana web interface via HTTPS. It will prompt you for the username and password that you created in the steps above.
+
 Next steps
 ----------
 
-Once the Wazuh and Elastic Stack servers are installed and connected, you can install and connect Wazuh agents. Follow :ref:`this guide <installation_agents>` and read the instructions for your specific environment.
-
-You can also read the Kibana app :ref:`user manual <kibana_app>` to learn more about its features and how to use it.
+Once the Wazuh and Elastic Stack servers are installed and connected, you can install and connect Wazuh agents. 
